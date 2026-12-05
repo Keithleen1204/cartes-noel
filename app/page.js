@@ -13,6 +13,17 @@ const WHO = {
 };
 const PRICE = 200;
 
+function loadFeda() {
+  return new Promise((res, rej) => {
+    if (window.FedaPay) return res(window.FedaPay);
+    const el = document.createElement('script');
+    el.src = 'https://cdn.fedapay.com/checkout.js?v=1.1.7';
+    el.onload = () => res(window.FedaPay);
+    el.onerror = rej;
+    document.head.appendChild(el);
+  });
+}
+
 export default function Home() {
   const [who, setWho] = useState('Maman');
   const [to, setTo] = useState('');
@@ -38,23 +49,25 @@ export default function Home() {
     setBusy(true);
     const payload = d();
     try {
-      const k = await import('kkiapay');
-      k.openKkiapayWidget({
-        amount: PRICE,
-        api_key: process.env.NEXT_PUBLIC_KKIAPAY_KEY,
-        sandbox: process.env.NEXT_PUBLIC_KKIAPAY_SANDBOX === 'true',
-        reason: 'Carte de Noël animée',
+      const F = await loadFeda();
+      const widget = F.init({
+        public_key: process.env.NEXT_PUBLIC_FEDAPAY_PUBLIC_KEY,
+        transaction: { amount: PRICE, description: 'Carte de Noël animée' },
+        currency: { iso: 'XOF' },
+        onComplete: async (resp) => {
+          if (resp.reason !== F.CHECKOUT_COMPLETED) { setBusy(false); return; }
+          try {
+            const r = await fetch('/api/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transactionId: resp.transaction.id, d: payload }) });
+            const j = await r.json();
+            if (j.token) setLink(`${location.origin}/carte?d=${encodeURIComponent(payload)}&t=${j.token}`);
+            else setErr(j.error || 'Le paiement n’a pas pu être confirmé.');
+          } catch {
+            setErr('Impossible de confirmer le paiement. Vérifie ta connexion.');
+          }
+          setBusy(false);
+        },
       });
-      const onOk = async (res) => {
-        k.removeKkiapayListener('success');
-        const r = await fetch('/api/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transactionId: res.transactionId, d: payload }) });
-        const j = await r.json();
-        setBusy(false);
-        if (j.token) setLink(`${location.origin}/carte?d=${encodeURIComponent(payload)}&t=${j.token}`);
-        else setErr(j.error || 'Le paiement n’a pas pu être confirmé.');
-      };
-      k.addKkiapayListener('success', onOk);
-      k.addKkiapayListener('failed', () => { setBusy(false); setErr('Le paiement a échoué. Rien n’a été débité si le message l’indique.'); });
+      widget.open();
     } catch {
       setBusy(false);
       setErr('Impossible d’ouvrir le paiement. Vérifie ta connexion.');
@@ -101,7 +114,7 @@ export default function Home() {
         </div>
         <div className="offer pro">
           <h3>Carte animée</h3><div className="price">{PRICE} FCFA</div>
-          <ul><li>Neige, lumières qui scintillent, boule qui se balance</li><li>Sans mention du site</li><li>MTN MoMo, Moov, Celtiis Cash, cartes Visa/Mastercard (dont une carte virtuelle)</li></ul>
+          <ul><li>Neige, lumières qui scintillent, boule qui se balance</li><li>Sans mention du site</li><li>Paiement par Mobile Money ou carte (selon les moyens activés)</li></ul>
           <button className="btn gold" type="button" disabled={!ready || busy} onClick={payAnimated}>{busy ? 'Paiement en cours…' : `Payer ${PRICE} FCFA`}</button>
         </div>
       </section>
